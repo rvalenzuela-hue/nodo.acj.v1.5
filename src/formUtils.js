@@ -31,6 +31,13 @@ export function agruparSecciones(campos){
   return orden.flatMap(s=>base.filter(c=>(c.seccion||'')===s));
 }
 
+// Posición del destino de un salto: fin/cierre, una sección ("sec:Nombre") o una pregunta.
+function destinoIdx(campos,d){
+  if(d==='__fin'||d==='__cerrar')return campos.length;
+  if(typeof d==='string'&&d.startsWith('sec:')){const n=d.slice(4);return campos.findIndex(c=>(c.seccion||'')===n);}
+  return campos.findIndex(c=>c.id===d);
+}
+
 // `campos` debe venir ya ordenado con agruparSecciones. Devuelve el conjunto de ids que se omiten.
 export function camposOcultos(campos,saltos,valores){
   const ocultos=new Set();
@@ -39,7 +46,7 @@ export function camposOcultos(campos,saltos,valores){
   for(const s of ordenados){
     if(ocultos.has(s.campoSi))continue; // una pregunta omitida no dispara saltos
     if(!compararCondicion(valores?.[s.campoSi],s.operador||'igual',s.valorSi))continue;
-    const i=idx(s.campoSi), j=s.destino==='__fin'?campos.length:idx(s.destino);
+    const i=idx(s.campoSi), j=destinoIdx(campos,s.destino);
     if(j<0||j<=i)continue;
     for(let k=i+1;k<j;k++)ocultos.add(campos[k].id);
   }
@@ -55,4 +62,15 @@ export function aplicarReglasForm(campos,reglas,valores){
     }
   }
   return next;
+}
+
+// Si alguna respuesta cierra el formulario, devuelve el mensaje que debe verse (o '' si no hay cierre).
+export function cierreForzado(campos,saltos,valores,ocultos){
+  const idx=id=>campos.findIndex(c=>c.id===id);
+  const ordenados=[...(saltos||[])].filter(s=>s.destino==='__cerrar'&&idx(s.campoSi)>=0).sort((x,y)=>idx(x.campoSi)-idx(y.campoSi));
+  for(const s of ordenados){
+    if(ocultos&&ocultos.has(s.campoSi))continue;
+    if(compararCondicion(valores?.[s.campoSi],s.operador||'igual',s.valorSi))return s.mensaje||'Tu solicitud no cumple con los criterios establecidos.';
+  }
+  return '';
 }

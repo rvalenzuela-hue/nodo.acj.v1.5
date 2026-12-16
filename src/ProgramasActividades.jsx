@@ -105,11 +105,11 @@ function RulesBuilder({campos,reglas,onChange}){
 
 function SaltosBuilder({campos,saltos,onChange}){
  const lista=agruparSecciones(campos);
- const [r,setR]=useState({campoSi:'',operador:'igual',valorSi:'',destino:''});
+ const [r,setR]=useState({campoSi:'',operador:'igual',valorSi:'',destino:'',mensaje:''});
  const ops=OPERADORES.filter(([v])=>!['vacio','noVacio'].includes(v));
- const i=lista.findIndex(c=>c.id===r.campoSi), destinos=i<0?[]:lista.slice(i+1);
- const nombre=id=>id==='__fin'?'el final del formulario':(campos.find(c=>c.id===id)?.etiqueta||'(pregunta eliminada)');
- function add(){if(!r.campoSi||!r.destino||!String(r.valorSi).trim())return;onChange([...(saltos||[]),{...r,id:uid('salto')}]);setR({campoSi:'',operador:'igual',valorSi:'',destino:''});}
+ const i=lista.findIndex(c=>c.id===r.campoSi), destinos=i<0?[]:lista.slice(i+1), secciones=i<0?[]:[...new Set(lista.map(c=>c.seccion||'').filter(Boolean))].filter(sn=>lista.findIndex(c=>(c.seccion||'')===sn)>i);
+ const nombre=id=>id==='__fin'?'el final del formulario':String(id).startsWith('sec:')?`la sección “${String(id).slice(4)}”`:(campos.find(c=>c.id===id)?.etiqueta||'(pregunta eliminada)');
+ function add(){if(!r.campoSi||!r.destino||!String(r.valorSi).trim())return;if(r.destino==='__cerrar'&&!String(r.mensaje).trim())return;onChange([...(saltos||[]),{...r,id:uid('salto')}]);setR({campoSi:'',operador:'igual',valorSi:'',destino:'',mensaje:''});}
  return <div style={{marginTop:14,borderTop:`1px solid ${border}`,paddingTop:14}}>
   <h3 style={{margin:'0 0 4px',color:green}}>Saltos de preguntas</h3>
   <div style={{fontSize:12,color:muted,marginBottom:8}}>Según la respuesta, se omiten las preguntas que están entre la pregunta de origen y la de destino. Las preguntas se ordenan por sección.</div>
@@ -117,10 +117,11 @@ function SaltosBuilder({campos,saltos,onChange}){
    <div><label>Si en la pregunta</label><select style={input} value={r.campoSi} onChange={e=>setR({...r,campoSi:e.target.value,destino:''})}><option value="">Selecciona pregunta</option>{lista.map(c=><option key={c.id} value={c.id}>{c.etiqueta}</option>)}</select></div>
    <div><label>Condición</label><select style={input} value={r.operador} onChange={e=>setR({...r,operador:e.target.value})}>{ops.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></div>
    <div><label>Respuesta</label><input style={input} placeholder="Ej. No" value={r.valorSi} onChange={e=>setR({...r,valorSi:e.target.value})}/></div>
-   <div><label>Saltar a</label><select style={input} value={r.destino} disabled={!r.campoSi} onChange={e=>setR({...r,destino:e.target.value})}><option value="">Selecciona destino</option>{r.campoSi&&<option value="__fin">Ir al final (omitir el resto)</option>}{destinos.map(c=><option key={c.id} value={c.id}>{c.etiqueta}</option>)}</select></div>
+   <div><label>Saltar a</label><select style={input} value={r.destino} disabled={!r.campoSi} onChange={e=>setR({...r,destino:e.target.value})}><option value="">Selecciona destino</option>{r.campoSi&&<option value="__fin">Ir al final (omitir el resto)</option>}{r.campoSi&&<option value="__cerrar">Cerrar el formulario con un mensaje</option>}{secciones.length>0&&<optgroup label="Secciones">{secciones.map(sn=><option key={sn} value={`sec:${sn}`}>Sección: {sn}</option>)}</optgroup>}<optgroup label="Preguntas">{destinos.map(c=><option key={c.id} value={c.id}>{c.etiqueta}</option>)}</optgroup></select></div>
    <button type="button" style={btn()} onClick={add}>Agregar salto</button>
   </div>
-  <div style={{display:'grid',gap:6,marginTop:8}}>{(saltos||[]).map(x=>{const op=OPERADORES.find(o=>o[0]===(x.operador||'igual'))?.[1]||'Es igual a';return <div key={x.id} style={{display:'flex',justifyContent:'space-between',gap:8,padding:8,border:`1px solid ${border}`,borderRadius:8,fontSize:12}}><span>Si <b>{nombre(x.campoSi)}</b> {op} <b>{x.valorSi}</b> → saltar a <b>{nombre(x.destino)}</b></span><button type="button" style={btn('danger')} onClick={()=>onChange((saltos||[]).filter(y=>y.id!==x.id))}>Quitar</button></div>})}</div>
+  {r.destino==='__cerrar'&&<div style={{marginTop:8}}><label>Mensaje que verá la persona (el formulario ya no se podrá enviar)</label><textarea style={{...input,minHeight:60}} placeholder="Ej. Tu solicitud no cumple con los criterios establecidos." value={r.mensaje} onChange={e=>setR({...r,mensaje:e.target.value})}/></div>}
+  <div style={{display:'grid',gap:6,marginTop:8}}>{(saltos||[]).map(x=>{const op=OPERADORES.find(o=>o[0]===(x.operador||'igual'))?.[1]||'Es igual a';return <div key={x.id} style={{display:'flex',justifyContent:'space-between',gap:8,padding:8,border:`1px solid ${border}`,borderRadius:8,fontSize:12}}><span>Si <b>{nombre(x.campoSi)}</b> {op} <b>{x.valorSi}</b> → {x.destino==='__cerrar'?<>cerrar el formulario con el mensaje <b>“{x.mensaje}”</b></>:<>saltar a <b>{nombre(x.destino)}</b></>}</span><button type="button" style={btn('danger')} onClick={()=>onChange((saltos||[]).filter(y=>y.id!==x.id))}>Quitar</button></div>})}</div>
  </div>
 }
 
