@@ -32,3 +32,37 @@ export function buscarEnPadron(x,padron=[],nombre='',temporada=new Date().getFul
 }
 
 export const POR_RESOLVER=['no_esta','similar','ambiguo'];
+
+// Información que todavía falta en el registro de un socio (se calcula al momento, así se actualiza sola).
+export function datosPendientesPadron(p={}){
+  const f=[];
+  if(!String(p.sucursal||'').trim())f.push('Sucursal (se necesita para asignar el ID)');
+  if(!String(p.telefono||p.celular||'').trim())f.push('Teléfono');
+  if(!String(p.correo||p.email||'').trim())f.push('Correo');
+  if(!String(p.expedienteUrl||'').trim())f.push('Documentos del expediente');
+  return f;
+}
+
+// ---- Sucursal de la persona, leída de las respuestas de la solicitud ----
+// El padrón maneja Bácum (ID clave 01) y Caborca (ID clave 02).
+export function sucursalCanon(v){
+  const n=limpia(v).replace(/\s+/g,' ').trim();
+  if(!n)return '';
+  if(n.includes('bacum')||['01','1','bac'].includes(n))return 'Bácum';
+  if(n.includes('caborca')||['02','2','cab'].includes(n))return 'Caborca';
+  return '';
+}
+const ETIQ_AREA=['area','sucursal','centro de trabajo','centro','planta','unidad','sede','ubicacion','lugar de trabajo','donde trabaja'];
+const ETIQ_EXCLUIR=['escuela','escolar','educativ','becado','alumno','estudiante','hijo','hija'];
+
+// Devuelve {sucursal:'Bácum'|'Caborca'|'', original:'lo que contestó'}.
+export function sucursalDeSolicitud(x,ordenadas){
+  const resp=(ordenadas||Object.values(x?.respuestas||{})).filter(v=>v&&v.etiqueta);
+  const val=v=>String(v.valor||'').trim();
+  const lab=v=>limpia(v.etiqueta).replace(/\s+/g,' ').trim();
+  const candidatas=resp.filter(v=>{const l=lab(v);return ETIQ_AREA.some(k=>l.includes(k))&&!ETIQ_EXCLUIR.some(k=>l.includes(k));});
+  for(const v of candidatas){const c=sucursalCanon(val(v));if(c)return {sucursal:c,original:val(v)};}
+  // Si la pregunta se llama distinto, se revisan las primeras respuestas (suele ser la primera pregunta del formulario)
+  for(const v of resp.slice(0,3)){const n=limpia(val(v));const c=n.includes('bacum')?'Bácum':n.includes('caborca')?'Caborca':'';if(c)return {sucursal:c,original:val(v)};}
+  return {sucursal:'',original:candidatas.map(val).find(Boolean)||''};
+}

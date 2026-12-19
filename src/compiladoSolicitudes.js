@@ -1,5 +1,7 @@
 import * as XLSX from 'xlsx';
-import {buscarEnPadron,POR_RESOLVER} from './padronMatch';
+import {buscarEnPadron,POR_RESOLVER,datosPendientesPadron} from './padronMatch';
+import {agruparSecciones} from './formUtils';
+import {respuestasOrdenadas} from './ordenRespuestas';
 
 export const ESTATUS=['Solicitud recibida','Solicitud sujeta a revisión','En espera','Aprobado','No aprobado','Otro','Cerrado'];
 
@@ -36,13 +38,14 @@ export function construirCompilado(rows=[],{programas=[],actividades=[],artefact
   const usados=new Set(['Resumen']);
   r.forms.forEach(f=>{
     const lista=rows.filter(x=>nombreFormulario(x,artefactos)===f.nombre);
-    const baseKeys=['Solicitud','Código de seguimiento','Fecha de recepción','Programa','Actividad','Estatus','ID participante','En el padrón','Última actualización','Actualizado por'];
-    const preguntas=[];
-    lista.forEach(x=>Object.values(x.respuestas||{}).forEach(v=>{const e=v?.etiqueta;if(e&&!preguntas.includes(e))preguntas.push(e);}));
+    const baseKeys=['Solicitud','Código de seguimiento','Fecha de recepción','Programa','Actividad','Estatus','ID participante','En el padrón','Información pendiente del socio','Última actualización','Actualizado por'];
+    const art=artefactos.find(a=>lista.some(x=>(x.artefactoId||x.formularioId)===a.id));
+    const preguntas=art?[...new Set(agruparSecciones(art.campos||[]).map(c=>c.etiqueta).filter(Boolean))]:[];
+    lista.forEach(x=>respuestasOrdenadas(x,artefactos).forEach(v=>{const e=v?.etiqueta;if(e&&!preguntas.includes(e))preguntas.push(e);}));
     const col=q=>baseKeys.includes(q)?`${q} (respuesta)`:q;
     const data=lista.map(x=>{
       const v=verif[x.id]||{};
-      const fila={'Solicitud':x.id,'Código de seguimiento':x.codigoAcceso||'','Fecha de recepción':fecha(x.creadoEn),'Programa':programas.find(p=>p.id===x.programaId)?.nombre||'','Actividad':actividades.find(a=>a.id===x.actividadId)?.nombre||'','Estatus':x.estatus||'Solicitud recibida','ID participante':x.idParticipante||v.persona?.idParticipante||'','En el padrón':ETIQUETA_PADRON[v.estado]||'','Última actualización':fecha(x.actualizadoEn),'Actualizado por':x.actualizadoPor||''};
+      const fila={'Solicitud':x.id,'Código de seguimiento':x.codigoAcceso||'','Fecha de recepción':fecha(x.creadoEn),'Programa':programas.find(p=>p.id===x.programaId)?.nombre||'','Actividad':actividades.find(a=>a.id===x.actividadId)?.nombre||'','Estatus':x.estatus||'Solicitud recibida','ID participante':x.idParticipante||v.persona?.idParticipante||'','En el padrón':ETIQUETA_PADRON[v.estado]||'','Información pendiente del socio':v.persona?datosPendientesPadron(v.persona).join(' · '):'','Última actualización':fecha(x.actualizadoEn),'Actualizado por':x.actualizadoPor||''};
       const resp={};
       Object.values(x.respuestas||{}).forEach(q=>{if(q?.etiqueta)resp[q.etiqueta]=String(q.valor||q.archivoNombre||'');});
       preguntas.forEach(q=>{fila[col(q)]=resp[q]??'';});
