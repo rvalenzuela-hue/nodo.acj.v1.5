@@ -13,16 +13,33 @@ service cloud.firestore {
       "ybautista@fundacionborquezschwarzbeck.org","preventivocaborca@fundacionborquezschwarzbeck.org",
       "contacto@fundacionborquezschwarzbeck.org","itomnawam@fundacionborquezschwarzbeck.org"
     ]; }
-    function isSigner() { return signedIn() && hasNodoProfile() && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.activo != false && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.rol == "Firmante"; }
-    function known() { return signedIn() && (hasNodoProfile() ? (get(/databases/$(database)/documents/usuariosNodo/$(email())).data.activo != false && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.rol != "Firmante") : (hasProfile() ? profile().activo != false : fallbackKnown())); }
-    function isAdmin() { return known() && ((hasNodoProfile() && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.rol == "Administrador") || (hasProfile() && profile().rol == "admin") || (!hasProfile() && email() == "rvalenzuela@fundacionborquezschwarzbeck.org")); }
-    function isDirection() { return known() && ((hasProfile() && profile().rol == "direccion") || (!hasProfile() && email() == "charo@camposborquez.com")); }
-    function isManagement() { return isAdmin() || isDirection(); }
-    function canEdit() { return known() && (hasNodoProfile() ? !(get(/databases/$(database)/documents/usuariosNodo/$(email())).data.rol in ["Editor","Revisor","Supervisor"]) : !(hasProfile() && profile().soloLectura == true)); }
-    function canReserveIds() { return canEdit() || (known() && hasNodoProfile() && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.rol == "Editor"); }
-    function moduleAllowed(moduleId) { return isManagement() || !hasNodoProfile() || !(get(/databases/$(database)/documents/usuariosNodo/$(email())).data.keys().hasAny(["modulos"])) || moduleId in get(/databases/$(database)/documents/usuariosNodo/$(email())).data.modulos; }
-    function canManageExpenses() { return isManagement() || (hasProfile() && profile().gestionarGastos == true); }
-    function canSeeAllExpenses() { return isManagement() || (hasProfile() && profile().verGastos == true); }
+    function nodo() { return get(/databases/$(database)/documents/usuariosNodo/$(email())).data; }
+    function restricted(p) { return p.get("rol","") in ["Editor","Revisor","Supervisor","Consulta"]; }
+    function validInstitutional(p) { return p.get("activo",false) == true && p.get("rol","") in ["Editor","Revisor","Supervisor"] && p.get("uid","") == request.auth.uid && p.get("modulos",[]) is list; }
+    function institutional() { return hasNodoProfile() && restricted(nodo()); }
+    function institutionalValid() { return hasNodoProfile() && validInstitutional(nodo()); }
+    function isSigner() { return hasNodoProfile() && nodo().get("activo",true) != false && nodo().get("rol","") == "Firmante"; }
+    function validNodo(p) { return restricted(p) ? validInstitutional(p) : (p.get("activo",true) != false && p.get("rol","") != "Firmante"); }
+    function legacyKnown() { return hasProfile() ? profile().get("activo",true) != false : fallbackKnown(); }
+    function known() { return signedIn() && (hasNodoProfile() ? validNodo(nodo()) : legacyKnown()); }
+    function legacyAdmin() { return hasProfile() ? (profile().get("activo",true) != false && profile().get("rol","") == "admin") : email() == "rvalenzuela@fundacionborquezschwarzbeck.org"; }
+    function legacyDirection() { return hasProfile() ? (profile().get("activo",true) != false && profile().get("rol","") == "direccion") : email() == "charo@camposborquez.com"; }
+    function nodoAdmin(p) { return validNodo(p) && !restricted(p) && (p.get("rol","") == "Administrador" || legacyAdmin()); }
+    function nodoDirection(p) { return validNodo(p) && !restricted(p) && legacyDirection(); }
+    function isAdmin() { return signedIn() && (hasNodoProfile() ? nodoAdmin(nodo()) : legacyAdmin()); }
+    function isDirection() { return signedIn() && (hasNodoProfile() ? nodoDirection(nodo()) : legacyDirection()); }
+    function legacyManager() {
+      return hasProfile() ? (profile().get("activo",true) != false && profile().get("rol","") in ["admin","direccion"]) : email() in ["rvalenzuela@fundacionborquezschwarzbeck.org","charo@camposborquez.com"];
+    }
+    function nodoManager(p) { return validNodo(p) && !restricted(p) && (p.get("rol","") == "Administrador" || legacyManager()); }
+    function isManagement() { return signedIn() && (hasNodoProfile() ? nodoManager(nodo()) : legacyManager()); }
+    function canEdit() { return signedIn() && (hasNodoProfile() ? nodoCanEdit(nodo()) : (legacyKnown() && (!hasProfile() || !profile().get("soloLectura",false)))); }
+    function nodoCanEdit(p) { return !restricted(p) && validNodo(p); }
+    function canReserveIds() { return canEdit(); }
+    function nodoModule(p,moduleId) { return restricted(p) ? (validInstitutional(p) && moduleId in p.get("modulos",[])) : (p.get("rol","") == "Administrador" || !p.keys().hasAny(["modulos"]) || moduleId in p.get("modulos",[]) || legacyManager()); }
+    function moduleAllowed(moduleId) { return signedIn() && (!hasNodoProfile() || nodoModule(nodo(),moduleId)); }
+    function canManageExpenses() { return isManagement() || (known() && !institutional() && hasProfile() && profile().get("gestionarGastos",false) == true); }
+    function canSeeAllExpenses() { return isManagement() || (known() && !institutional() && hasProfile() && profile().get("verGastos",false) == true); }
 
     function fallbackArea(areaId) {
       return isManagement() ||
@@ -82,7 +99,7 @@ service cloud.firestore {
       allow delete: if isManagement();
     }
     match /sigeac_meta/{id} {
-      allow read: if known();
+      allow read: if known() && !institutional();
       allow create: if isManagement() || (canReserveIds() && request.resource.data.keys().hasOnly(["schemaVersion","consecutivoGlobal","consecutivoGlobalYear","consecutivosPorAnio","fbsConsecutivoActual","fbsConsecutivoAnio","fbsConsecutivosPorAnio","fbsFundacionV2PorAnio","fbsFundacionV2Actual","fbsFundacionV2Anio","updatedAt"]) && request.resource.data.schemaVersion == 2);
       allow update: if isManagement() || (canReserveIds() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["consecutivoGlobal","consecutivoGlobalYear","consecutivosPorAnio","fbsConsecutivoActual","fbsConsecutivoAnio","fbsConsecutivosPorAnio","fbsFundacionV2PorAnio","fbsFundacionV2Actual","fbsFundacionV2Anio","updatedAt"]) && request.resource.data.schemaVersion == 2 && resource.data.schemaVersion == 2);
       allow delete: if isManagement();
@@ -97,7 +114,7 @@ service cloud.firestore {
       allow create, update, delete: if canEdit() && moduleAllowed("padron");
     }
     match /padronAuditoria/{id} {
-      allow read: if known();
+      allow read: if known() && moduleAllowed("padron");
       allow create: if isManagement();
       allow update, delete: if false;
     }
@@ -120,12 +137,12 @@ service cloud.firestore {
       allow update, delete: if canEdit() && moduleAllowed("solicitudes");
     }
     match /indicadoresImpacto/{id} { allow read: if known() && moduleAllowed("indicadores"); allow create, update, delete: if canEdit() && moduleAllowed("indicadores"); }
-    match /agendaMesa/{id} { allow read: if signedIn() && moduleAllowed("escritorio"); allow create, update, delete: if canEdit() && moduleAllowed("escritorio"); }
+    match /agendaMesa/{id} { allow read: if known() && moduleAllowed("escritorio"); allow create, update, delete: if canEdit() && moduleAllowed("escritorio"); }
     match /tesoreriaSolicitudes/{id} { allow read: if known() && moduleAllowed("solicitudes"); allow create, update: if canEdit() && moduleAllowed("solicitudes"); allow delete: if isManagement(); }
     match /minutasMesa/{id} { allow read: if known() && moduleAllowed("escritorio"); allow create, update: if canEdit() && moduleAllowed("escritorio"); allow delete: if isManagement(); }
     match /actaFirmas/{token} {
       allow get: if true;
-      allow list: if known() || (isSigner() && resource.data.firmanteUid == request.auth.uid);
+      allow list: if (known() && !institutional()) || (isSigner() && resource.data.firmanteUid == request.auth.uid);
       allow create, delete: if isManagement();
       allow update: if isManagement() ||
         (isSigner() &&
@@ -156,21 +173,16 @@ service cloud.firestore {
     }
     match /becaAccesos/{codigo} { allow create, read, update: if true; allow delete: if isManagement(); }
     match /cambiosPendientes/{id} {
-      allow create: if known() && hasNodoProfile() &&
-        get(/databases/$(database)/documents/usuariosNodo/$(email())).data.rol == "Editor" &&
-        request.resource.data.autorEmail == email() &&
-        request.resource.data.estado == "Pendiente" &&
-        request.resource.data.supervisorEmail == get(/databases/$(database)/documents/usuariosNodo/$(email())).data.supervisorEmail &&
-        request.resource.data.modulos is list && request.resource.data.modulos.size() > 0 &&
-        request.resource.data.modulos.hasOnly(get(/databases/$(database)/documents/usuariosNodo/$(email())).data.modulos);
-      allow read: if isManagement() || (signedIn() && (resource.data.autorEmail == email() || resource.data.supervisorEmail == email()));
-      // Sólo la función segura reviewPendingChange puede aprobar o rechazar propuestas.
-      allow update, delete: if false;
+      allow read: if isManagement() || (institutionalValid() &&
+        resource.data.modulo in nodo().modulos &&
+        (resource.data.autorUid == request.auth.uid || resource.data.supervisorUid == request.auth.uid));
+      // El servidor valida las propuestas y aplica los cambios aprobados en una transacción.
+      allow create, update, delete: if false;
     }
     match /usuariosNodo/{id} { allow read: if isManagement() || (signedIn() && id == email()); allow write: if isManagement(); }
     match /expedientesParticipante/{pid}/becas/{id} { allow read: if known() && moduleAllowed("padron"); allow write: if canEdit() && moduleAllowed("padron"); }
-    match /consultorioDental/{id} { allow read: if known() && moduleAllowed("dental") && (isManagement() || (hasNodoProfile() && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.alcance in ['Toda la mesa','Consultorio Dental'])); allow create, update, delete: if canEdit() && moduleAllowed("dental") && (isManagement() || (hasNodoProfile() && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.alcance in ['Toda la mesa','Consultorio Dental'])); }
+    match /consultorioDental/{id} { allow read: if known() && moduleAllowed("dental") && (isManagement() || institutionalValid() || (hasNodoProfile() && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.alcance in ['Toda la mesa','Consultorio Dental'])); allow create, update, delete: if canEdit() && moduleAllowed("dental") && (isManagement() || institutionalValid() || (hasNodoProfile() && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.alcance in ['Toda la mesa','Consultorio Dental'])); }
     match /{document=**} { allow read, write: if false; }
-    match /planPrimaArchivoAnual/{id} { allow read: if signedIn() && moduleAllowed("planprima"); allow write: if canEdit() && moduleAllowed("planprima"); }
+    match /planPrimaArchivoAnual/{id} { allow read: if known() && moduleAllowed("planprima"); allow write: if canEdit() && moduleAllowed("planprima"); }
   }
 }

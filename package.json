@@ -1,7 +1,7 @@
 {
   "name": "nodo-asociacion-comercio-justo",
   "private": true,
-  "version": "0.8.65-firma-sin-pin",
+  "version": "1.5.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
