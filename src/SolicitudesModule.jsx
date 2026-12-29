@@ -9,6 +9,8 @@ import * as XLSX from 'xlsx';
 import {resumirSolicitudes,construirCompilado} from './compiladoSolicitudes';
 import {buscarEnPadron,datosPendientesPadron,sucursalDeSolicitud} from './padronMatch';
 import {respuestasOrdenadas} from './ordenRespuestas';
+import {decidirAlta} from './padronGuardia';
+import {cargarPadronFresco} from './padronFresco';
 const green='#31533a',bright='#3dad2d',border='#dfe5dc',muted='#667268';
 const btn=(active=false)=>({border:0,borderRadius:8,padding:'8px 11px',fontWeight:800,cursor:'pointer',background:active?bright:'#e8eee6',color:active?'#fff':green});
 const norm=s=>String(s||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ');
@@ -73,6 +75,9 @@ export default function SolicitudesModule(){
   const suc=sucursalDeSolicitud(x,respuestasOrdenadas(x,artefactos)),sucursal=suc.sucursal,telefono=answer(x,['telefono','teléfono','celular','whatsapp','numero de telefono','número de teléfono']),correo=answer(x,['correo','correo electronico','correo electrónico','email','e-mail']);
   try{
    const now=new Date().toISOString(),by=auth.currentUser?.email||'',temporada=seasonOf(x);
+   const dec=decidirAlta(nombre,await cargarPadronFresco(),temporada);
+   if(dec.accion==='cancelar'){setMsg('No se agregó al padrón.');return;}
+   if(dec.accion==='existente'){await vincularSolicitud(x,dec.persona);return;}
    const idParticipante=sucursal?await nextParticipantId(sucursal,temporada):'';
    const docId=idParticipante?idParticipante.replace(/[^a-zA-Z0-9_-]/g,'-'):`pendiente-${Date.now().toString(36)}${Math.random().toString(36).slice(2,6)}`;
    const registro={docId,idParticipante,nombre,sucursal,telefono,correo,temporada,elegible:true,estatus:'Vigente',expedienteEstado:'Incompleto',expedienteUrl:'',observaciones:'',validacionPadron:sucursal?'':(suc.original?`Pendiente: sucursal no reconocido (${suc.original})`:'Pendiente de sucursal para asignar ID'),origenAlta:'Alta desde solicitud',solicitudOrigenId:x.id,actividadOrigenId:x.actividadId||'',programaOrigenId:x.programaId||'',creadoEn:now,actualizadoEn:now,actualizadoPor:by};
