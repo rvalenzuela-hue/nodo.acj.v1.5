@@ -18,7 +18,9 @@ service cloud.firestore {
     function isAdmin() { return known() && ((hasNodoProfile() && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.rol == "Administrador") || (hasProfile() && profile().rol == "admin") || (!hasProfile() && email() == "rvalenzuela@fundacionborquezschwarzbeck.org")); }
     function isDirection() { return known() && ((hasProfile() && profile().rol == "direccion") || (!hasProfile() && email() == "charo@camposborquez.com")); }
     function isManagement() { return isAdmin() || isDirection(); }
-    function canEdit() { return known() && !(hasProfile() && profile().soloLectura == true); }
+    function canEdit() { return known() && (hasNodoProfile() ? !(get(/databases/$(database)/documents/usuariosNodo/$(email())).data.rol in ["Editor","Revisor","Supervisor"]) : !(hasProfile() && profile().soloLectura == true)); }
+    function canReserveIds() { return canEdit() || (known() && hasNodoProfile() && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.rol == "Editor"); }
+    function moduleAllowed(moduleId) { return isManagement() || !hasNodoProfile() || !(get(/databases/$(database)/documents/usuariosNodo/$(email())).data.keys().hasAny(["modulos"])) || moduleId in get(/databases/$(database)/documents/usuariosNodo/$(email())).data.modulos; }
     function canManageExpenses() { return isManagement() || (hasProfile() && profile().gestionarGastos == true); }
     function canSeeAllExpenses() { return isManagement() || (hasProfile() && profile().verGastos == true); }
 
@@ -26,7 +28,7 @@ service cloud.firestore {
       return isManagement() ||
         ((email() in ["ybautista@fundacionborquezschwarzbeck.org","preventivocaborca@fundacionborquezschwarzbeck.org","contacto@fundacionborquezschwarzbeck.org","itomnawam@fundacionborquezschwarzbeck.org"]) && areaId in ["AR1","AR2"]);
     }
-    function areaAllowed(areaId) { return isManagement() || fallbackArea(areaId) || (hasProfile() && areaId in profile().areas); }
+    function areaAllowed(areaId) { return isManagement() || fallbackArea(areaId) || (hasProfile() && areaId in profile().areas) || (hasNodoProfile() && areaId in get(/databases/$(database)/documents/usuariosNodo/$(email())).data.areas); }
     function associationAllowed(asocId) { return known() && asocId == "A1"; }
     function fallbackCaptureArea(areaId) {
       return isManagement() ||
@@ -51,48 +53,48 @@ service cloud.firestore {
     match /areas/{id} { allow read: if known(); allow write: if isManagement(); }
 
     match /personas/{id} {
-      allow read: if known() && areaAllowed(resource.data.areaId);
-      allow create: if canEdit() && associationAllowed(request.resource.data.asociacionId) && captureAreaAllowed(request.resource.data.areaId) && areaMatchesAssociation(request.resource.data.areaId, request.resource.data.asociacionId);
-      allow update: if canEdit() && captureAreaAllowed(resource.data.areaId) && captureAreaAllowed(request.resource.data.areaId) && areaMatchesAssociation(request.resource.data.areaId, request.resource.data.asociacionId);
-      allow delete: if canEdit() && captureAreaAllowed(resource.data.areaId);
+      allow read: if known() && moduleAllowed("padron") && areaAllowed(resource.data.areaId);
+      allow create: if canEdit() && moduleAllowed("padron") && associationAllowed(request.resource.data.asociacionId) && captureAreaAllowed(request.resource.data.areaId) && areaMatchesAssociation(request.resource.data.areaId, request.resource.data.asociacionId);
+      allow update: if canEdit() && moduleAllowed("padron") && captureAreaAllowed(resource.data.areaId) && captureAreaAllowed(request.resource.data.areaId) && areaMatchesAssociation(request.resource.data.areaId, request.resource.data.asociacionId);
+      allow delete: if canEdit() && moduleAllowed("programas") && captureAreaAllowed(resource.data.areaId);
     }
     match /eventos/{id} {
-      allow read: if known() && associationAllowed(resource.data.asociacionId) && (!resource.data.keys().hasAny(["areaId"]) || areaAllowed(resource.data.areaId));
-      allow create: if canEdit() && associationAllowed(request.resource.data.asociacionId) && captureAreaAllowed(request.resource.data.areaId);
-      allow update: if canEdit() && associationAllowed(resource.data.asociacionId) && captureAreaAllowed(resource.data.areaId) && captureAreaAllowed(request.resource.data.areaId);
-      allow delete: if canEdit() && captureAreaAllowed(resource.data.areaId);
+      allow read: if known() && moduleAllowed("programas") && associationAllowed(resource.data.asociacionId) && (!resource.data.keys().hasAny(["areaId"]) || areaAllowed(resource.data.areaId));
+      allow create: if canEdit() && moduleAllowed("programas") && associationAllowed(request.resource.data.asociacionId) && captureAreaAllowed(request.resource.data.areaId);
+      allow update: if canEdit() && moduleAllowed("programas") && associationAllowed(resource.data.asociacionId) && captureAreaAllowed(resource.data.areaId) && captureAreaAllowed(request.resource.data.areaId);
+      allow delete: if canEdit() && moduleAllowed("programas") && captureAreaAllowed(resource.data.areaId);
     }
     match /programas/{id} {
-      allow read: if true;
-      allow create: if isManagement() && associationAllowed(request.resource.data.asociacionId);
-      allow update: if isManagement() && associationAllowed(resource.data.asociacionId) && associationAllowed(request.resource.data.asociacionId);
-      allow delete: if isManagement() && associationAllowed(resource.data.asociacionId);
+      allow read: if (resource.data.publico == true) || (known() && moduleAllowed("programas"));
+      allow create: if canEdit() && moduleAllowed("programas") && associationAllowed(request.resource.data.asociacionId);
+      allow update: if canEdit() && moduleAllowed("programas") && associationAllowed(resource.data.asociacionId) && associationAllowed(request.resource.data.asociacionId);
+      allow delete: if canEdit() && moduleAllowed("programas") && associationAllowed(resource.data.asociacionId);
     }
     match /gastos/{id} {
-      allow read: if known() && (canSeeAllExpenses() || associationAllowed(resource.data.asociacionId));
-      allow create: if canEdit() && associationAllowed(request.resource.data.asociacionId) && request.resource.data.estatus == "Pendiente";
-      allow update: if canManageExpenses() && request.resource.data.estatus in ["Pendiente","Aprobado","Pagado","Rechazado"] && (isManagement() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(["estatus"]));
+      allow read: if known() && moduleAllowed("solicitudes") && (canSeeAllExpenses() || associationAllowed(resource.data.asociacionId));
+      allow create: if canEdit() && moduleAllowed("solicitudes") && associationAllowed(request.resource.data.asociacionId) && request.resource.data.estatus == "Pendiente";
+      allow update: if canManageExpenses() && moduleAllowed("solicitudes") && request.resource.data.estatus in ["Pendiente","Aprobado","Pagado","Rechazado"] && (isManagement() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(["estatus"]));
       allow delete: if isManagement();
     }
     match /proveedores/{id} {
-      allow read: if canManageExpenses();
-      allow create, update: if canManageExpenses() && associationAllowed(request.resource.data.asociacionId);
+      allow read: if canManageExpenses() && moduleAllowed("solicitudes");
+      allow create, update: if canManageExpenses() && moduleAllowed("solicitudes") && associationAllowed(request.resource.data.asociacionId);
       allow delete: if isManagement();
     }
     match /sigeac_meta/{id} {
       allow read: if known();
-      allow create: if isManagement() || (canEdit() && request.resource.data.keys().hasOnly(["schemaVersion","consecutivoGlobal","consecutivoGlobalYear","consecutivosPorAnio","fbsConsecutivoActual","fbsConsecutivoAnio","fbsConsecutivosPorAnio","fbsFundacionV2PorAnio","fbsFundacionV2Actual","fbsFundacionV2Anio","updatedAt"]) && request.resource.data.schemaVersion == 2);
-      allow update: if isManagement() || (canEdit() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["consecutivoGlobal","consecutivoGlobalYear","consecutivosPorAnio","fbsConsecutivoActual","fbsConsecutivoAnio","fbsConsecutivosPorAnio","fbsFundacionV2PorAnio","fbsFundacionV2Actual","fbsFundacionV2Anio","updatedAt"]) && request.resource.data.schemaVersion == 2 && resource.data.schemaVersion == 2);
+      allow create: if isManagement() || (canReserveIds() && request.resource.data.keys().hasOnly(["schemaVersion","consecutivoGlobal","consecutivoGlobalYear","consecutivosPorAnio","fbsConsecutivoActual","fbsConsecutivoAnio","fbsConsecutivosPorAnio","fbsFundacionV2PorAnio","fbsFundacionV2Actual","fbsFundacionV2Anio","updatedAt"]) && request.resource.data.schemaVersion == 2);
+      allow update: if isManagement() || (canReserveIds() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["consecutivoGlobal","consecutivoGlobalYear","consecutivosPorAnio","fbsConsecutivoActual","fbsConsecutivoAnio","fbsConsecutivosPorAnio","fbsFundacionV2PorAnio","fbsFundacionV2Actual","fbsFundacionV2Anio","updatedAt"]) && request.resource.data.schemaVersion == 2 && resource.data.schemaVersion == 2);
       allow delete: if isManagement();
     }
     match /sigeac/{id} { allow read: if isManagement(); allow write: if false; }
     match /publicaciones/{id} {
-      allow read: if (resource.data.publico == true && resource.data.estado == "Publicado") || known();
-      allow create, update, delete: if isManagement();
+      allow read: if (resource.data.publico == true && resource.data.estado == "Publicado") || (known() && moduleAllowed("publicaciones"));
+      allow create, update, delete: if isManagement() || (canEdit() && moduleAllowed("publicaciones"));
     }
     match /participantesPrima/{id} {
-      allow read: if known();
-      allow create, update, delete: if isManagement();
+      allow read: if known() && moduleAllowed("padron");
+      allow create, update, delete: if canEdit() && moduleAllowed("padron");
     }
     match /padronAuditoria/{id} {
       allow read: if known();
@@ -100,31 +102,32 @@ service cloud.firestore {
       allow update, delete: if false;
     }
     match /nodo_meta/{id} { allow read, write: if isManagement(); }
-    match /evaluacionesNecesidades/{id} { allow read: if known(); allow create, update, delete: if isManagement(); }
-    match /evaluacionNecesidadesRespuestas/{id} { allow read: if known(); allow create, update, delete: if isManagement(); }
-    match /planPrima/{id} { allow read: if known(); allow create, update, delete: if isManagement(); }
-    match /planPrimaProyectos/{id} { allow read: if known(); allow create, update, delete: if isManagement(); }
-    match /planPrimaBeneficiarioConfig/{id} { allow read: if known(); allow create, update, delete: if isManagement(); }
-    match /planPrimaBeneficiarios/{id} { allow read: if known(); allow create, update, delete: if isManagement(); }
-    match /informesProyecto/{id} { allow read: if known(); allow create, update, delete: if isManagement(); }
-    match /actividades/{id} { allow read: if true; allow create, update, delete: if isManagement(); }
+    match /evaluacionesNecesidades/{id} { allow read: if known() && moduleAllowed("evaluacion"); allow create, update, delete: if canEdit() && moduleAllowed("evaluacion"); }
+    match /evaluacionNecesidadesRespuestas/{id} { allow read: if known() && moduleAllowed("evaluacion"); allow create, update, delete: if canEdit() && moduleAllowed("evaluacion"); }
+    match /planPrima/{id} { allow read: if known() && moduleAllowed("planprima"); allow create, update, delete: if canEdit() && moduleAllowed("planprima"); }
+    match /planPrimaProyectos/{id} { allow read: if known() && moduleAllowed("planprima"); allow create, update, delete: if canEdit() && moduleAllowed("planprima"); }
+    match /planPrimaBeneficiarioConfig/{id} { allow read: if known() && moduleAllowed("planprima"); allow create, update, delete: if canEdit() && moduleAllowed("planprima"); }
+    match /planPrimaBeneficiarios/{id} { allow read: if known() && moduleAllowed("planprima"); allow create, update, delete: if canEdit() && moduleAllowed("planprima"); }
+    match /informesProyecto/{id} { allow read: if known() && moduleAllowed("indicadores"); allow create, update, delete: if canEdit() && moduleAllowed("indicadores"); }
+    match /actividades/{id} { allow read: if known() && moduleAllowed("programas"); allow create, update, delete: if canEdit() && moduleAllowed("programas"); }
     match /artefactos/{id} {
-      allow read: if (resource.data.publico == true && resource.data.estado == 'Publicado') || known();
-      allow create, update, delete: if isManagement();
+      allow read: if (resource.data.publico == true && resource.data.estado == 'Publicado') || (known() && moduleAllowed("programas"));
+      allow create, update, delete: if canEdit() && moduleAllowed("programas");
     }
     match /solicitudes/{id} {
       allow create: if request.resource.data.origen == 'Portal público' && request.resource.data.programaId is string && request.resource.data.actividadId is string && request.resource.data.artefactoId is string;
-      allow read, update, delete: if known();
+      allow read: if known() && moduleAllowed("solicitudes");
+      allow update, delete: if canEdit() && moduleAllowed("solicitudes");
     }
-    match /indicadoresImpacto/{id} { allow read: if known(); allow create, update, delete: if isManagement(); }
-    match /agendaMesa/{id} { allow read, create, update, delete: if signedIn(); }
-    match /tesoreriaSolicitudes/{id} { allow read: if known(); allow create, update: if known(); allow delete: if isManagement(); }
-    match /minutasMesa/{id} { allow read: if known(); allow create, update: if known(); allow delete: if isManagement(); }
+    match /indicadoresImpacto/{id} { allow read: if known() && moduleAllowed("indicadores"); allow create, update, delete: if canEdit() && moduleAllowed("indicadores"); }
+    match /agendaMesa/{id} { allow read: if signedIn() && moduleAllowed("escritorio"); allow create, update, delete: if canEdit() && moduleAllowed("escritorio"); }
+    match /tesoreriaSolicitudes/{id} { allow read: if known() && moduleAllowed("solicitudes"); allow create, update: if canEdit() && moduleAllowed("solicitudes"); allow delete: if isManagement(); }
+    match /minutasMesa/{id} { allow read: if known() && moduleAllowed("escritorio"); allow create, update: if canEdit() && moduleAllowed("escritorio"); allow delete: if isManagement(); }
     match /actaFirmas/{token} {
       allow get: if true;
       allow list: if known() || (isSigner() && resource.data.firmanteUid == request.auth.uid);
-      allow create, delete: if known();
-      allow update: if known() ||
+      allow create, delete: if isManagement();
+      allow update: if isManagement() ||
         (isSigner() &&
          resource.data.firmanteUid == request.auth.uid &&
          resource.data.estado == 'Pendiente' &&
@@ -144,17 +147,30 @@ service cloud.firestore {
          request.resource.data.firmaNodo.method == 'Firma electrónica institucional NODO') ||
         (resource.data.metodo == 'Conformidad electrónica' && resource.data.estado == 'Pendiente' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado','conformidadEn','metodo','declaracionAceptada']) && request.resource.data.estado == 'Conforme' && request.resource.data.declaracionAceptada == true);
     }
-    match /rezagadosBecas/{id} { allow read, create, update, delete: if known(); }
+    match /rezagadosBecas/{id} { allow read: if known() && moduleAllowed("solicitudes"); allow create, update, delete: if canEdit() && moduleAllowed("solicitudes"); }
     match /solicitudesBecas/{id} {
       allow create: if true;
-      allow read, update: if known() || id == resource.data.codigoAcceso;
+      allow read: if (known() && moduleAllowed("solicitudes")) || id == resource.data.codigoAcceso;
+      allow update: if (canEdit() && moduleAllowed("solicitudes")) || (!signedIn() && id == resource.data.codigoAcceso);
       allow delete: if isManagement();
     }
     match /becaAccesos/{codigo} { allow create, read, update: if true; allow delete: if isManagement(); }
-    match /usuariosNodo/{id} { allow read: if known() || isManagement() || (signedIn() && id == email()); allow write: if isManagement(); }
-    match /expedientesParticipante/{pid}/becas/{id} { allow read, write: if known(); }
-    match /consultorioDental/{id} { allow read, write: if known() && (isManagement() || (hasNodoProfile() && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.alcance in ['Toda la mesa','Consultorio Dental'])); }
+    match /cambiosPendientes/{id} {
+      allow create: if known() && hasNodoProfile() &&
+        get(/databases/$(database)/documents/usuariosNodo/$(email())).data.rol == "Editor" &&
+        request.resource.data.autorEmail == email() &&
+        request.resource.data.estado == "Pendiente" &&
+        request.resource.data.supervisorEmail == get(/databases/$(database)/documents/usuariosNodo/$(email())).data.supervisorEmail &&
+        request.resource.data.modulos is list && request.resource.data.modulos.size() > 0 &&
+        request.resource.data.modulos.hasOnly(get(/databases/$(database)/documents/usuariosNodo/$(email())).data.modulos);
+      allow read: if isManagement() || (signedIn() && (resource.data.autorEmail == email() || resource.data.supervisorEmail == email()));
+      // Sólo la función segura reviewPendingChange puede aprobar o rechazar propuestas.
+      allow update, delete: if false;
+    }
+    match /usuariosNodo/{id} { allow read: if isManagement() || (signedIn() && id == email()); allow write: if isManagement(); }
+    match /expedientesParticipante/{pid}/becas/{id} { allow read: if known() && moduleAllowed("padron"); allow write: if canEdit() && moduleAllowed("padron"); }
+    match /consultorioDental/{id} { allow read: if known() && moduleAllowed("dental") && (isManagement() || (hasNodoProfile() && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.alcance in ['Toda la mesa','Consultorio Dental'])); allow create, update, delete: if canEdit() && moduleAllowed("dental") && (isManagement() || (hasNodoProfile() && get(/databases/$(database)/documents/usuariosNodo/$(email())).data.alcance in ['Toda la mesa','Consultorio Dental'])); }
     match /{document=**} { allow read, write: if false; }
-    match /planPrimaArchivoAnual/{id} { allow read, write: if signedIn(); }
+    match /planPrimaArchivoAnual/{id} { allow read: if signedIn() && moduleAllowed("planprima"); allow write: if canEdit() && moduleAllowed("planprima"); }
   }
 }
